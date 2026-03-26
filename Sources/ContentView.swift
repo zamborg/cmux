@@ -1550,6 +1550,7 @@ struct ContentView: View {
     @ObservedObject var updateViewModel: UpdateViewModel
     let windowId: UUID
     @EnvironmentObject var tabManager: TabManager
+    @EnvironmentObject var sessionManager: SessionManager
     @EnvironmentObject var notificationStore: TerminalNotificationStore
     @EnvironmentObject var sidebarState: SidebarState
     @EnvironmentObject var sidebarSelectionState: SidebarSelectionState
@@ -2353,55 +2354,63 @@ struct ContentView: View {
         let selectedWorkspaceId = tabManager.selectedTabId
         let retiringWorkspaceId = self.retiringWorkspaceId
 
-        return ZStack {
+        return VStack(spacing: 0) {
+            // Session tab bar: horizontal tabs for workspaces within the active session.
+            // Only visible when the selected session has more than one workspace.
+            if let activeSessionId = sessionManager.selectedSessionId {
+                SessionTabBarView(sessionId: activeSessionId)
+            }
+
             ZStack {
-                ForEach(mountedWorkspaces) { tab in
-                    let isSelectedWorkspace = selectedWorkspaceId == tab.id
-                    let isRetiringWorkspace = retiringWorkspaceId == tab.id
-                    let shouldPrimeInBackground = tabManager.pendingBackgroundWorkspaceLoadIds.contains(tab.id)
-                    let presentation = MountedWorkspacePresentationPolicy.resolve(
-                        isSelectedWorkspace: isSelectedWorkspace,
-                        isRetiringWorkspace: isRetiringWorkspace,
-                        shouldPrimeInBackground: shouldPrimeInBackground
-                    )
-                    // Keep the retiring workspace visible during handoff, but never input-active.
-                    // Allowing both selected+retiring workspaces to be input-active lets the
-                    // old workspace steal first responder (notably with WKWebView), which can
-                    // delay handoff completion and make browser returns feel laggy.
-                    let isInputActive = isSelectedWorkspace
-                    let portalPriority = isSelectedWorkspace ? 2 : (isRetiringWorkspace ? 1 : 0)
-                    WorkspaceContentView(
-                        workspace: tab,
-                        isWorkspaceVisible: presentation.isPanelVisible,
-                        isWorkspaceInputActive: isInputActive,
-                        workspacePortalPriority: portalPriority,
-                        onThemeRefreshRequest: { reason, eventId, source, payloadHex in
-                            scheduleTitlebarThemeRefreshFromWorkspace(
-                                workspaceId: tab.id,
-                                reason: reason,
-                                backgroundEventId: eventId,
-                                backgroundSource: source,
-                                notificationPayloadHex: payloadHex
-                            )
+                ZStack {
+                    ForEach(mountedWorkspaces) { tab in
+                        let isSelectedWorkspace = selectedWorkspaceId == tab.id
+                        let isRetiringWorkspace = retiringWorkspaceId == tab.id
+                        let shouldPrimeInBackground = tabManager.pendingBackgroundWorkspaceLoadIds.contains(tab.id)
+                        let presentation = MountedWorkspacePresentationPolicy.resolve(
+                            isSelectedWorkspace: isSelectedWorkspace,
+                            isRetiringWorkspace: isRetiringWorkspace,
+                            shouldPrimeInBackground: shouldPrimeInBackground
+                        )
+                        // Keep the retiring workspace visible during handoff, but never input-active.
+                        // Allowing both selected+retiring workspaces to be input-active lets the
+                        // old workspace steal first responder (notably with WKWebView), which can
+                        // delay handoff completion and make browser returns feel laggy.
+                        let isInputActive = isSelectedWorkspace
+                        let portalPriority = isSelectedWorkspace ? 2 : (isRetiringWorkspace ? 1 : 0)
+                        WorkspaceContentView(
+                            workspace: tab,
+                            isWorkspaceVisible: presentation.isPanelVisible,
+                            isWorkspaceInputActive: isInputActive,
+                            workspacePortalPriority: portalPriority,
+                            onThemeRefreshRequest: { reason, eventId, source, payloadHex in
+                                scheduleTitlebarThemeRefreshFromWorkspace(
+                                    workspaceId: tab.id,
+                                    reason: reason,
+                                    backgroundEventId: eventId,
+                                    backgroundSource: source,
+                                    notificationPayloadHex: payloadHex
+                                )
+                            }
+                        )
+                        .opacity(presentation.renderOpacity)
+                        .allowsHitTesting(isSelectedWorkspace)
+                        .accessibilityHidden(!presentation.isRenderedVisible)
+                        .zIndex(isSelectedWorkspace ? 2 : (isRetiringWorkspace ? 1 : 0))
+                        .task(id: shouldPrimeInBackground ? tab.id : nil) {
+                            await primeBackgroundWorkspaceIfNeeded(workspaceId: tab.id)
                         }
-                    )
-                    .opacity(presentation.renderOpacity)
-                    .allowsHitTesting(isSelectedWorkspace)
-                    .accessibilityHidden(!presentation.isRenderedVisible)
-                    .zIndex(isSelectedWorkspace ? 2 : (isRetiringWorkspace ? 1 : 0))
-                    .task(id: shouldPrimeInBackground ? tab.id : nil) {
-                        await primeBackgroundWorkspaceIfNeeded(workspaceId: tab.id)
                     }
                 }
-            }
-            .opacity(sidebarSelectionState.selection == .tabs ? 1 : 0)
-            .allowsHitTesting(sidebarSelectionState.selection == .tabs)
-            .accessibilityHidden(sidebarSelectionState.selection != .tabs)
+                .opacity(sidebarSelectionState.selection == .tabs ? 1 : 0)
+                .allowsHitTesting(sidebarSelectionState.selection == .tabs)
+                .accessibilityHidden(sidebarSelectionState.selection != .tabs)
 
-            NotificationsPage(selection: $sidebarSelectionState.selection)
-                .opacity(sidebarSelectionState.selection == .notifications ? 1 : 0)
-                .allowsHitTesting(sidebarSelectionState.selection == .notifications)
-                .accessibilityHidden(sidebarSelectionState.selection != .notifications)
+                NotificationsPage(selection: $sidebarSelectionState.selection)
+                    .opacity(sidebarSelectionState.selection == .notifications ? 1 : 0)
+                    .allowsHitTesting(sidebarSelectionState.selection == .notifications)
+                    .accessibilityHidden(sidebarSelectionState.selection != .notifications)
+            }
         }
         .padding(.top, effectiveTitlebarPadding)
         .overlay(alignment: .top) {
@@ -8472,6 +8481,7 @@ struct VerticalTabsSidebar: View {
     @ObservedObject var updateViewModel: UpdateViewModel
     let onSendFeedback: () -> Void
     @EnvironmentObject var tabManager: TabManager
+    @EnvironmentObject var sessionManager: SessionManager
     @EnvironmentObject var notificationStore: TerminalNotificationStore
     @Binding var selection: SidebarSelection
     @Binding var selectedTabIds: Set<UUID>
@@ -8525,6 +8535,7 @@ struct VerticalTabsSidebar: View {
         let workspaceCount = tabManager.tabs.count
         let canCloseWorkspace = workspaceCount > 1
         let workspaceNumberShortcut = self.workspaceNumberShortcut
+        let hasMultipleSessions = sessionManager.sessions.count > 1
 
         VStack(spacing: 0) {
             GeometryReader { proxy in
@@ -8535,50 +8546,99 @@ struct VerticalTabsSidebar: View {
                             .frame(height: trafficLightPadding)
 
                         LazyVStack(spacing: tabRowSpacing) {
-                            ForEach(Array(tabManager.tabs.enumerated()), id: \.element.id) { index, tab in
-                                let selectedContextIds: Set<UUID> = selectedTabIds.contains(tab.id) ? selectedTabIds : [tab.id]
-                                let contextTargetIds = tabManager.tabs.compactMap { workspace in
-                                    selectedContextIds.contains(workspace.id) ? workspace.id : nil
+                            ForEach(sessionManager.sessions) { session in
+                                // Session header (only shown when multiple sessions exist)
+                                if hasMultipleSessions {
+                                    SessionSidebarHeaderView(
+                                        session: session,
+                                        isSelected: session.id == sessionManager.selectedSessionId,
+                                        onSelect: {
+                                            sessionManager.selectSession(session.id)
+                                            selection = .tabs
+                                        },
+                                        onAddWorkspace: {
+                                            sessionManager.addWorkspaceToSession(session.id, select: true)
+                                        },
+                                        onClose: {
+                                            sessionManager.closeSession(session.id)
+                                        },
+                                        canClose: sessionManager.sessions.count > 1
+                                    )
                                 }
-                                let remoteContextMenuTargets = tabManager.tabs.filter { workspace in
-                                    contextTargetIds.contains(workspace.id) && workspace.isRemoteWorkspace
+
+                                // Workspace items within this session
+                                let sessionWorkspaces = session.workspaceIds.compactMap { wsId in
+                                    tabManager.tabs.first { $0.id == wsId }
                                 }
-                                TabItemView(
-                                    tabManager: tabManager,
-                                    notificationStore: notificationStore,
-                                    tab: tab,
-                                    index: index,
-                                    isActive: tabManager.selectedTabId == tab.id,
-                                    workspaceShortcutDigit: WorkspaceShortcutMapper.digitForWorkspace(
-                                        at: index,
-                                        workspaceCount: workspaceCount
-                                    ),
-                                    workspaceShortcutModifierSymbol: workspaceNumberShortcut.modifierDisplayString,
-                                    canCloseWorkspace: canCloseWorkspace,
-                                    accessibilityWorkspaceCount: workspaceCount,
-                                    unreadCount: notificationStore.unreadCount(forTabId: tab.id),
-                                    latestNotificationText: {
-                                        guard showsSidebarNotificationMessage,
-                                              let notification = notificationStore.latestNotification(forTabId: tab.id) else {
-                                            return nil
-                                        }
-                                        let text = notification.body.isEmpty ? notification.title : notification.body
-                                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        return trimmed.isEmpty ? nil : trimmed
-                                    }(),
-                                    rowSpacing: tabRowSpacing,
-                                    setSelectionToTabs: { selection = .tabs },
-                                    selectedTabIds: $selectedTabIds,
-                                    lastSidebarSelectionIndex: $lastSidebarSelectionIndex,
-                                    showsModifierShortcutHints: modifierKeyMonitor.isModifierPressed,
-                                    dragAutoScrollController: dragAutoScrollController,
-                                    draggedTabId: $draggedTabId,
-                                    dropIndicator: $dropIndicator,
-                                    remoteContextMenuWorkspaceIds: remoteContextMenuTargets.map(\.id),
-                                    allRemoteContextMenuTargetsConnecting: !remoteContextMenuTargets.isEmpty && remoteContextMenuTargets.allSatisfy { $0.remoteConnectionState == .connecting },
-                                    allRemoteContextMenuTargetsDisconnected: !remoteContextMenuTargets.isEmpty && remoteContextMenuTargets.allSatisfy { $0.remoteConnectionState == .disconnected }
-                                )
-                                .equatable()
+                                ForEach(Array(sessionWorkspaces.enumerated()), id: \.element.id) { index, tab in
+                                    let globalIndex = tabManager.tabs.firstIndex(where: { $0.id == tab.id }) ?? index
+                                    let selectedContextIds: Set<UUID> = selectedTabIds.contains(tab.id) ? selectedTabIds : [tab.id]
+                                    let contextTargetIds = tabManager.tabs.compactMap { workspace in
+                                        selectedContextIds.contains(workspace.id) ? workspace.id : nil
+                                    }
+                                    let remoteContextMenuTargets = tabManager.tabs.filter { workspace in
+                                        contextTargetIds.contains(workspace.id) && workspace.isRemoteWorkspace
+                                    }
+
+                                    // When multiple sessions exist, only show workspaces for the selected session
+                                    if !hasMultipleSessions || session.id == sessionManager.selectedSessionId {
+                                        TabItemView(
+                                            tabManager: tabManager,
+                                            notificationStore: notificationStore,
+                                            tab: tab,
+                                            index: globalIndex,
+                                            isActive: tabManager.selectedTabId == tab.id,
+                                            workspaceShortcutDigit: WorkspaceShortcutMapper.digitForWorkspace(
+                                                at: index,
+                                                workspaceCount: sessionWorkspaces.count
+                                            ),
+                                            workspaceShortcutModifierSymbol: workspaceNumberShortcut.modifierDisplayString,
+                                            canCloseWorkspace: canCloseWorkspace,
+                                            accessibilityWorkspaceCount: workspaceCount,
+                                            unreadCount: notificationStore.unreadCount(forTabId: tab.id),
+                                            latestNotificationText: {
+                                                guard showsSidebarNotificationMessage,
+                                                      let notification = notificationStore.latestNotification(forTabId: tab.id) else {
+                                                    return nil
+                                                }
+                                                let text = notification.body.isEmpty ? notification.title : notification.body
+                                                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                return trimmed.isEmpty ? nil : trimmed
+                                            }(),
+                                            rowSpacing: tabRowSpacing,
+                                            setSelectionToTabs: { selection = .tabs },
+                                            selectedTabIds: $selectedTabIds,
+                                            lastSidebarSelectionIndex: $lastSidebarSelectionIndex,
+                                            showsModifierShortcutHints: modifierKeyMonitor.isModifierPressed,
+                                            dragAutoScrollController: dragAutoScrollController,
+                                            draggedTabId: $draggedTabId,
+                                            dropIndicator: $dropIndicator,
+                                            remoteContextMenuWorkspaceIds: remoteContextMenuTargets.map(\.id),
+                                            allRemoteContextMenuTargetsConnecting: !remoteContextMenuTargets.isEmpty && remoteContextMenuTargets.allSatisfy { $0.remoteConnectionState == .connecting },
+                                            allRemoteContextMenuTargetsDisconnected: !remoteContextMenuTargets.isEmpty && remoteContextMenuTargets.allSatisfy { $0.remoteConnectionState == .disconnected }
+                                        )
+                                        .equatable()
+                                    }
+                                }
+                            }
+
+                            // New Session button (only shown when multiple sessions exist or as a discoverable action)
+                            if hasMultipleSessions {
+                                Button(action: {
+                                    sessionManager.addSession(select: true)
+                                }) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "plus.rectangle.on.rectangle")
+                                            .font(.system(size: 10))
+                                        Text(String(localized: "sidebar.new_session", defaultValue: "New Session"))
+                                            .font(.system(size: 11))
+                                    }
+                                    .foregroundStyle(.tertiary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.vertical, 8)

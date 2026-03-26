@@ -136,6 +136,7 @@ enum UITestLaunchManifest {
 @main
 struct cmuxApp: App {
     @StateObject private var tabManager: TabManager
+    @StateObject private var sessionManager = SessionManager()
     @StateObject private var notificationStore = TerminalNotificationStore.shared
     @StateObject private var sidebarState = SidebarState()
     @StateObject private var sidebarSelectionState = SidebarSelectionState()
@@ -335,6 +336,7 @@ struct cmuxApp: App {
         WindowGroup {
             ContentView(updateViewModel: appDelegate.updateViewModel, windowId: primaryWindowId)
                 .environmentObject(tabManager)
+                .environmentObject(sessionManager)
                 .environmentObject(notificationStore)
                 .environmentObject(sidebarState)
                 .environmentObject(sidebarSelectionState)
@@ -347,6 +349,7 @@ struct cmuxApp: App {
 #endif
                     // Start the Unix socket controller for programmatic access
                     updateSocketController()
+                    sessionManager.configure(tabManager: tabManager)
                     appDelegate.configure(tabManager: tabManager, notificationStore: notificationStore, sidebarState: sidebarState)
                     cmuxConfigStore.wireDirectoryTracking(tabManager: tabManager)
                     cmuxConfigStore.loadAll()
@@ -590,6 +593,16 @@ struct cmuxApp: App {
                     }
                 }
 
+                Button(String(localized: "menu.file.newSession", defaultValue: "New Session")) {
+                    sessionManager.addSession(select: true)
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift, .option])
+
+                Button(String(localized: "menu.file.newWorkspaceInSession", defaultValue: "New Tab in Session")) {
+                    sessionManager.addWorkspaceToCurrentSession(select: true)
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+
                 splitCommandButton(title: String(localized: "menu.file.openFolder", defaultValue: "Open Folder…"), shortcut: openFolderMenuShortcut) {
                     AppDelegate.shared?.showOpenFolderPanel()
                 }
@@ -766,6 +779,29 @@ struct cmuxApp: App {
                 splitCommandButton(title: String(localized: "menu.view.renameWorkspace", defaultValue: "Rename Workspace…"), shortcut: renameWorkspaceMenuShortcut) {
                     _ = AppDelegate.shared?.requestRenameWorkspaceViaCommandPalette()
                 }
+
+                Divider()
+
+                // Session navigation
+                Button(String(localized: "menu.view.nextSession", defaultValue: "Next Session")) {
+                    sessionManager.selectNextSession()
+                }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+
+                Button(String(localized: "menu.view.previousSession", defaultValue: "Previous Session")) {
+                    sessionManager.selectPreviousSession()
+                }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+
+                Button(String(localized: "menu.view.nextWorkspaceInSession", defaultValue: "Next Tab in Session")) {
+                    sessionManager.selectNextWorkspaceInCurrentSession()
+                }
+                .keyboardShortcut("]", modifiers: [.command, .option])
+
+                Button(String(localized: "menu.view.previousWorkspaceInSession", defaultValue: "Previous Tab in Session")) {
+                    sessionManager.selectPreviousWorkspaceInCurrentSession()
+                }
+                .keyboardShortcut("[", modifiers: [.command, .option])
 
                 Divider()
 
