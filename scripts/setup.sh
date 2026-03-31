@@ -16,6 +16,27 @@ if ! command -v zig &> /dev/null; then
     exit 1
 fi
 
+echo "==> Checking for gettext tools..."
+if ! command -v msgfmt &> /dev/null; then
+    GETTEXT_PREFIX=""
+    if command -v brew &> /dev/null; then
+        GETTEXT_PREFIX="$(brew --prefix gettext 2>/dev/null || true)"
+    fi
+
+    echo "Error: msgfmt is not installed or not on PATH."
+    echo "GhosttyKit's build needs GNU gettext tools."
+    echo "Install via: brew install gettext"
+
+    if [ -n "$GETTEXT_PREFIX" ]; then
+        echo "Then add this to your shell profile and restart your shell:"
+        echo "  export PATH=\"$GETTEXT_PREFIX/bin:\$PATH\""
+    else
+        echo "Then add Homebrew gettext to PATH and restart your shell."
+    fi
+
+    exit 1
+fi
+
 GHOSTTY_SHA="$(git -C ghostty rev-parse HEAD)"
 CACHE_ROOT="${CMUX_GHOSTTYKIT_CACHE_DIR:-$HOME/.cache/cmux/ghosttykit}"
 CACHE_DIR="$CACHE_ROOT/$GHOSTTY_SHA"

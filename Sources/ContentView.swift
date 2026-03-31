@@ -75,6 +75,66 @@ func cmuxAccentColor() -> Color {
     Color(nsColor: cmuxAccentNSColor())
 }
 
+func cmuxChromeSurfaceNSColor(for colorScheme: ColorScheme) -> NSColor {
+    let base = GhosttyApp.shared.defaultBackgroundColor.withAlphaComponent(1.0)
+    return base.blended(
+        withFraction: colorScheme == .dark ? 0.16 : 0.07,
+        of: colorScheme == .dark ? .white : .black
+    ) ?? base
+}
+
+func cmuxChromeElevatedNSColor(for colorScheme: ColorScheme) -> NSColor {
+    let base = cmuxChromeSurfaceNSColor(for: colorScheme)
+    return base.blended(
+        withFraction: colorScheme == .dark ? 0.12 : 0.08,
+        of: colorScheme == .dark ? .white : .black
+    ) ?? base
+}
+
+func cmuxChromeSurfaceColor(for colorScheme: ColorScheme) -> Color {
+    Color(nsColor: cmuxChromeSurfaceNSColor(for: colorScheme))
+}
+
+func cmuxChromeElevatedColor(for colorScheme: ColorScheme) -> Color {
+    Color(nsColor: cmuxChromeElevatedNSColor(for: colorScheme))
+}
+
+func cmuxChromeBorderColor(for colorScheme: ColorScheme, emphasis: CGFloat = 1.0) -> Color {
+    let base = GhosttyApp.shared.defaultBackgroundColor.withAlphaComponent(1.0)
+    let mixed = base.blended(
+        withFraction: colorScheme == .dark ? 0.28 : 0.16,
+        of: colorScheme == .dark ? .white : .black
+    ) ?? .separatorColor
+    let alpha = (colorScheme == .dark ? 0.55 : 0.32) * max(0.0, min(emphasis, 1.6))
+    return Color(nsColor: mixed).opacity(alpha)
+}
+
+func cmuxChromeHoverFillColor(for colorScheme: ColorScheme) -> Color {
+    Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18)
+}
+
+func cmuxChromePressedFillColor(for colorScheme: ColorScheme) -> Color {
+    Color.white.opacity(colorScheme == .dark ? 0.12 : 0.24)
+}
+
+func cmuxChromeAccentFillColor(for colorScheme: ColorScheme, emphasis: Double = 1.0) -> Color {
+    let alpha = (colorScheme == .dark ? 0.18 : 0.10) * max(0.2, emphasis)
+    return Color(nsColor: cmuxAccentNSColor(for: colorScheme)).opacity(alpha)
+}
+
+func cmuxChromeAccentStrokeColor(for colorScheme: ColorScheme, emphasis: Double = 1.0) -> Color {
+    let alpha = (colorScheme == .dark ? 0.32 : 0.24) * max(0.2, emphasis)
+    return Color(nsColor: cmuxAccentNSColor(for: colorScheme)).opacity(alpha)
+}
+
+func cmuxChromePrimaryForegroundColor(for colorScheme: ColorScheme) -> Color {
+    colorScheme == .dark ? .white.opacity(0.96) : .primary
+}
+
+func cmuxChromeSecondaryForegroundColor(for colorScheme: ColorScheme) -> Color {
+    colorScheme == .dark ? .white.opacity(0.68) : .secondary
+}
+
 struct SidebarRemoteErrorCopyEntry: Equatable {
     let workspaceTitle: String
     let target: String
@@ -1555,6 +1615,7 @@ struct ContentView: View {
     @EnvironmentObject var sidebarState: SidebarState
     @EnvironmentObject var sidebarSelectionState: SidebarSelectionState
     @EnvironmentObject var cmuxConfigStore: CmuxConfigStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var sidebarWidth: CGFloat = 200
     @State private var hoveredResizerHandles: Set<SidebarResizerHandle> = []
     @State private var isResizerDragging = false
@@ -2446,7 +2507,7 @@ struct ContentView: View {
             : Color.white.opacity(0.82)
     }
     private var fullscreenControls: some View {
-        TitlebarControlsView(
+            TitlebarControlsView(
             notificationStore: TerminalNotificationStore.shared,
             viewModel: fullscreenControlsViewModel,
             onToggleSidebar: { sidebarState.toggle() },
@@ -2456,7 +2517,7 @@ struct ContentView: View {
                     anchorView: fullscreenControlsViewModel.notificationsAnchorView
                 )
             },
-            onNewTab: { tabManager.addTab() },
+            onNewTab: { sessionManager.addWorkspaceToCurrentSession(select: true) },
             visibilityMode: .alwaysVisible
         )
     }
@@ -2499,17 +2560,12 @@ struct ContentView: View {
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .background(TitlebarDoubleClickMonitorView())
-        .background({
-            // The terminal area has two stacked semi-transparent layers: the Bonsplit
-            // container chrome background plus Ghostty's own Metal-rendered background.
-            // Compute the effective composited opacity so the titlebar matches visually.
-            let alpha = CGFloat(GhosttyApp.shared.defaultBackgroundOpacity)
-            let effective = alpha >= 0.999 ? alpha : 1.0 - pow(1.0 - alpha, 2)
-            return TitlebarLayerBackground(
-                backgroundColor: GhosttyApp.shared.defaultBackgroundColor,
-                opacity: effective
+        .background(
+            TitlebarLayerBackground(
+                backgroundColor: cmuxChromeSurfaceNSColor(for: colorScheme),
+                opacity: 1.0
             )
-        }())
+        )
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Color(nsColor: .separatorColor))
@@ -3412,7 +3468,7 @@ struct ContentView: View {
     }
 
     private func addTab() {
-        tabManager.addTab()
+        sessionManager.addWorkspaceToCurrentSession(select: true)
         sidebarSelectionState.selection = .tabs
     }
 
@@ -6010,7 +6066,7 @@ struct ContentView: View {
 
     private func registerCommandPaletteHandlers(_ registry: inout CommandPaletteHandlerRegistry) {
         registry.register(commandId: "palette.newWorkspace") {
-            tabManager.addWorkspace()
+            sessionManager.addWorkspaceToCurrentSession(select: true)
         }
         registry.register(commandId: "palette.openFolder") {
             // Defer so the command palette dismisses before the modal sheet appears.
@@ -6022,12 +6078,17 @@ struct ContentView: View {
                 panel.title = String(localized: "panel.openFolder.title", defaultValue: "Open Folder")
                 panel.prompt = String(localized: "panel.openFolder.prompt", defaultValue: "Open")
                 if panel.runModal() == .OK, let url = panel.url {
-                    tabManager.addWorkspace(workingDirectory: url.path)
+                    sessionManager.addWorkspaceToCurrentSession(
+                        workingDirectory: url.path,
+                        select: true
+                    )
                 }
             }
         }
         registry.register(commandId: "palette.newWindow") {
-            AppDelegate.shared?.openNewMainWindow(nil)
+            if AppDelegate.shared?.addSessionInPreferredMainWindow(debugSource: "palette.newWindow") == nil {
+                sessionManager.addSession(select: true)
+            }
         }
         registry.register(commandId: "palette.installCLI") {
             AppDelegate.shared?.installCmuxCLIInPath(nil)
@@ -8532,9 +8593,6 @@ struct VerticalTabsSidebar: View {
     }
 
     var body: some View {
-        let workspaceCount = tabManager.tabs.count
-        let canCloseWorkspace = workspaceCount > 1
-        let workspaceNumberShortcut = self.workspaceNumberShortcut
         let hasMultipleSessions = sessionManager.sessions.count > 1
 
         VStack(spacing: 0) {
@@ -8547,99 +8605,45 @@ struct VerticalTabsSidebar: View {
 
                         LazyVStack(spacing: tabRowSpacing) {
                             ForEach(sessionManager.sessions) { session in
-                                // Session header (only shown when multiple sessions exist)
-                                if hasMultipleSessions {
-                                    SessionSidebarHeaderView(
-                                        session: session,
-                                        isSelected: session.id == sessionManager.selectedSessionId,
-                                        onSelect: {
-                                            sessionManager.selectSession(session.id)
-                                            selection = .tabs
-                                        },
-                                        onAddWorkspace: {
-                                            sessionManager.addWorkspaceToSession(session.id, select: true)
-                                        },
-                                        onClose: {
-                                            sessionManager.closeSession(session.id)
-                                        },
-                                        canClose: sessionManager.sessions.count > 1
-                                    )
-                                }
-
-                                // Workspace items within this session
-                                let sessionWorkspaces = session.workspaceIds.compactMap { wsId in
-                                    tabManager.tabs.first { $0.id == wsId }
-                                }
-                                ForEach(Array(sessionWorkspaces.enumerated()), id: \.element.id) { index, tab in
-                                    let globalIndex = tabManager.tabs.firstIndex(where: { $0.id == tab.id }) ?? index
-                                    let selectedContextIds: Set<UUID> = selectedTabIds.contains(tab.id) ? selectedTabIds : [tab.id]
-                                    let contextTargetIds = tabManager.tabs.compactMap { workspace in
-                                        selectedContextIds.contains(workspace.id) ? workspace.id : nil
+                                SessionSidebarItemView(
+                                    session: session,
+                                    isSelected: session.id == sessionManager.selectedSessionId,
+                                    onSelect: {
+                                        sessionManager.selectSession(session.id)
+                                        selection = .tabs
+                                        selectedTabIds.removeAll()
+                                        lastSidebarSelectionIndex = nil
+                                    },
+                                    onAddWorkspace: {
+                                        sessionManager.addWorkspaceToSession(session.id, select: true)
+                                        selection = .tabs
+                                    },
+                                    onClose: {
+                                        sessionManager.closeSession(session.id)
+                                    },
+                                    canClose: sessionManager.sessions.count > 1,
+                                    unreadCount: session.workspaceIds.reduce(into: 0) { total, workspaceId in
+                                        total += notificationStore.unreadCount(forTabId: workspaceId)
                                     }
-                                    let remoteContextMenuTargets = tabManager.tabs.filter { workspace in
-                                        contextTargetIds.contains(workspace.id) && workspace.isRemoteWorkspace
-                                    }
-
-                                    // When multiple sessions exist, only show workspaces for the selected session
-                                    if !hasMultipleSessions || session.id == sessionManager.selectedSessionId {
-                                        TabItemView(
-                                            tabManager: tabManager,
-                                            notificationStore: notificationStore,
-                                            tab: tab,
-                                            index: globalIndex,
-                                            isActive: tabManager.selectedTabId == tab.id,
-                                            workspaceShortcutDigit: WorkspaceShortcutMapper.digitForWorkspace(
-                                                at: index,
-                                                workspaceCount: sessionWorkspaces.count
-                                            ),
-                                            workspaceShortcutModifierSymbol: workspaceNumberShortcut.modifierDisplayString,
-                                            canCloseWorkspace: canCloseWorkspace,
-                                            accessibilityWorkspaceCount: workspaceCount,
-                                            unreadCount: notificationStore.unreadCount(forTabId: tab.id),
-                                            latestNotificationText: {
-                                                guard showsSidebarNotificationMessage,
-                                                      let notification = notificationStore.latestNotification(forTabId: tab.id) else {
-                                                    return nil
-                                                }
-                                                let text = notification.body.isEmpty ? notification.title : notification.body
-                                                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                                                return trimmed.isEmpty ? nil : trimmed
-                                            }(),
-                                            rowSpacing: tabRowSpacing,
-                                            setSelectionToTabs: { selection = .tabs },
-                                            selectedTabIds: $selectedTabIds,
-                                            lastSidebarSelectionIndex: $lastSidebarSelectionIndex,
-                                            showsModifierShortcutHints: modifierKeyMonitor.isModifierPressed,
-                                            dragAutoScrollController: dragAutoScrollController,
-                                            draggedTabId: $draggedTabId,
-                                            dropIndicator: $dropIndicator,
-                                            remoteContextMenuWorkspaceIds: remoteContextMenuTargets.map(\.id),
-                                            allRemoteContextMenuTargetsConnecting: !remoteContextMenuTargets.isEmpty && remoteContextMenuTargets.allSatisfy { $0.remoteConnectionState == .connecting },
-                                            allRemoteContextMenuTargetsDisconnected: !remoteContextMenuTargets.isEmpty && remoteContextMenuTargets.allSatisfy { $0.remoteConnectionState == .disconnected }
-                                        )
-                                        .equatable()
-                                    }
-                                }
+                                )
                             }
 
-                            // New Session button (only shown when multiple sessions exist or as a discoverable action)
-                            if hasMultipleSessions {
-                                Button(action: {
-                                    sessionManager.addSession(select: true)
-                                }) {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "plus.rectangle.on.rectangle")
-                                            .font(.system(size: 10))
-                                        Text(String(localized: "sidebar.new_session", defaultValue: "New Session"))
-                                            .font(.system(size: 11))
-                                    }
-                                    .foregroundStyle(.tertiary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
+                            Button(action: {
+                                sessionManager.addSession(select: true)
+                                selection = .tabs
+                            }) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "plus.rectangle.on.rectangle")
+                                        .font(.system(size: 10))
+                                    Text(String(localized: "sidebar.new_session", defaultValue: "New Session"))
+                                        .font(.system(size: 11))
                                 }
-                                .buttonStyle(.plain)
+                                .foregroundStyle(hasMultipleSessions ? .tertiary : .secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
                             }
+                            .buttonStyle(.plain)
                         }
                         .padding(.vertical, 8)
 

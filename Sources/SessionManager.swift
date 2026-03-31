@@ -65,6 +65,10 @@ final class SessionManager: ObservableObject {
     @discardableResult
     func addSession(
         title: String? = nil,
+        workingDirectory: String? = nil,
+        initialTerminalCommand: String? = nil,
+        initialTerminalEnvironment: [String: String] = [:],
+        eagerLoadTerminal: Bool = false,
         select: Bool = true
     ) -> Session {
         guard let tabManager else {
@@ -74,7 +78,13 @@ final class SessionManager: ObservableObject {
             return session
         }
 
-        let workspace = tabManager.addWorkspace(select: false)
+        let workspace = tabManager.addWorkspace(
+            workingDirectory: workingDirectory,
+            initialTerminalCommand: initialTerminalCommand,
+            initialTerminalEnvironment: initialTerminalEnvironment,
+            select: false,
+            eagerLoadTerminal: eagerLoadTerminal
+        )
         let sessionTitle = title ?? String(
             localized: "session.numbered.title",
             defaultValue: "Session \(sessions.count + 1)"
@@ -156,12 +166,22 @@ final class SessionManager: ObservableObject {
     @discardableResult
     func addWorkspaceToSession(
         _ sessionId: UUID,
-        select: Bool = true
+        workingDirectory: String? = nil,
+        initialTerminalCommand: String? = nil,
+        initialTerminalEnvironment: [String: String] = [:],
+        select: Bool = true,
+        eagerLoadTerminal: Bool = false
     ) -> Workspace? {
         guard let session = sessions.first(where: { $0.id == sessionId }),
               let tabManager else { return nil }
 
-        let workspace = tabManager.addWorkspace(select: false)
+        let workspace = tabManager.addWorkspace(
+            workingDirectory: workingDirectory,
+            initialTerminalCommand: initialTerminalCommand,
+            initialTerminalEnvironment: initialTerminalEnvironment,
+            select: false,
+            eagerLoadTerminal: eagerLoadTerminal
+        )
         session.addWorkspace(workspace.id)
 
         if select {
@@ -173,9 +193,46 @@ final class SessionManager: ObservableObject {
 
     /// Add a new workspace to the currently selected session.
     @discardableResult
-    func addWorkspaceToCurrentSession(select: Bool = true) -> Workspace? {
-        guard let sessionId = selectedSessionId else { return nil }
-        return addWorkspaceToSession(sessionId, select: select)
+    func addWorkspaceToCurrentSession(
+        workingDirectory: String? = nil,
+        initialTerminalCommand: String? = nil,
+        initialTerminalEnvironment: [String: String] = [:],
+        select: Bool = true,
+        eagerLoadTerminal: Bool = false
+    ) -> Workspace? {
+        if let sessionId = selectedSessionId {
+            return addWorkspaceToSession(
+                sessionId,
+                workingDirectory: workingDirectory,
+                initialTerminalCommand: initialTerminalCommand,
+                initialTerminalEnvironment: initialTerminalEnvironment,
+                select: select,
+                eagerLoadTerminal: eagerLoadTerminal
+            )
+        }
+
+        if let fallbackSessionId = sessions.first?.id {
+            selectedSessionId = fallbackSessionId
+            return addWorkspaceToSession(
+                fallbackSessionId,
+                workingDirectory: workingDirectory,
+                initialTerminalCommand: initialTerminalCommand,
+                initialTerminalEnvironment: initialTerminalEnvironment,
+                select: select,
+                eagerLoadTerminal: eagerLoadTerminal
+            )
+        }
+
+        let session = addSession(
+            workingDirectory: workingDirectory,
+            initialTerminalCommand: initialTerminalCommand,
+            initialTerminalEnvironment: initialTerminalEnvironment,
+            eagerLoadTerminal: eagerLoadTerminal,
+            select: select
+        )
+        guard let workspaceId = session.selectedWorkspaceId,
+              let tabManager else { return nil }
+        return tabManager.tabs.first { $0.id == workspaceId }
     }
 
     /// Select a workspace within a session and make it the active workspace.

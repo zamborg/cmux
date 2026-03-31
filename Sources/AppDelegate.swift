@@ -2050,6 +2050,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private static let persistedWindowGeometryDefaultsKey = "cmux.session.lastWindowGeometry.v1"
 
     weak var tabManager: TabManager?
+    weak var sessionManager: SessionManager?
     weak var notificationStore: TerminalNotificationStore?
     weak var sidebarState: SidebarState?
     weak var fullscreenControlsViewModel: TitlebarControlsViewModel?
@@ -2728,8 +2729,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         _ = saveSessionSnapshot(includeScrollback: true, removeWhenEmpty: false)
     }
 
-    func configure(tabManager: TabManager, notificationStore: TerminalNotificationStore, sidebarState: SidebarState) {
+    func configure(
+        tabManager: TabManager,
+        sessionManager: SessionManager,
+        notificationStore: TerminalNotificationStore,
+        sidebarState: SidebarState
+    ) {
         self.tabManager = tabManager
+        self.sessionManager = sessionManager
         self.notificationStore = notificationStore
         self.sidebarState = sidebarState
         disableSuddenTerminationIfNeeded()
@@ -5574,6 +5581,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     @discardableResult
     func addWorkspaceInPreferredMainWindow(
         workingDirectory: String? = nil,
+        select: Bool = true,
+        eagerLoadTerminal: Bool = false,
         shouldBringToFront: Bool = false,
         event: NSEvent? = nil,
         debugSource: String = "unspecified"
@@ -5621,10 +5630,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
 
         let workspace: Workspace
-        if let workingDirectory {
-            workspace = context.tabManager.addWorkspace(workingDirectory: workingDirectory, select: true)
+        if let sessionManager,
+           sessionManager.tabManager === context.tabManager,
+           let sessionWorkspace = sessionManager.addWorkspaceToCurrentSession(
+                workingDirectory: workingDirectory,
+                select: select,
+                eagerLoadTerminal: eagerLoadTerminal
+           ) {
+            workspace = sessionWorkspace
+        } else if let workingDirectory {
+            workspace = context.tabManager.addWorkspace(
+                workingDirectory: workingDirectory,
+                select: select,
+                eagerLoadTerminal: eagerLoadTerminal
+            )
         } else {
-            workspace = context.tabManager.addTab(select: true)
+            workspace = context.tabManager.addTab(select: select, eagerLoadTerminal: eagerLoadTerminal)
         }
         #if DEBUG
         logWorkspaceCreationRouting(
@@ -5638,6 +5659,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         )
         #endif
         return workspace.id
+    }
+
+    @discardableResult
+    func addSessionInPreferredMainWindow(
+        event: NSEvent? = nil,
+        debugSource: String = "unspecified"
+    ) -> UUID? {
+        guard let sessionManager else { return nil }
+        guard let context = preferredMainWindowContextForWorkspaceCreation(event: event, debugSource: debugSource),
+              sessionManager.tabManager === context.tabManager else {
+            return nil
+        }
+        guard let window = resolvedWindow(for: context) else {
+            discardOrphanedMainWindowContext(context)
+            return nil
+        }
+
+        setActiveMainWindow(window)
+        let session = sessionManager.addSession(select: true)
+        return session.id
     }
 
     private func preferredMainWindowContextForWorkspaceCreation(
@@ -9435,7 +9476,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // after a browser panel has been shown, SwiftUI's menu dispatch can silently
         // consume the key equivalent without firing the action closure.
         if matchShortcut(event: event, shortcut: KeyboardShortcutSettings.shortcut(for: .newWindow)) {
-            openNewMainWindow(nil)
+            if addSessionInPreferredMainWindow(event: event, debugSource: "shortcut.newWindow") == nil {
+                openNewMainWindow(nil)
+            }
             return true
         }
 
@@ -9524,6 +9567,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             )
 #endif
             tabManager?.selectPreviousTab()
+            return true
+        }
+
+        if matchShortcut(
+            event: event,
+            shortcut: StoredShortcut(key: "f", command: true, shift: false, option: false, control: false)
+        ) {
+            let targetWindow = commandPaletteTargetWindow ?? event.window ?? NSApp.keyWindow ?? NSApp.mainWindow
+            if let terminalContext = focusedTerminalShortcutContext(preferredWindow: targetWindow),
+               let workspace = terminalContext.tabManager.tabs.first(where: { $0.id == terminalContext.workspaceId }),
+               let panel = workspace.panels[terminalContext.panelId] as? TerminalPanel {
+                _ = startOrFocusTerminalSearch(panel.surface)
+                return true
+            }
+
+            tabManager?.startSearch()
             return true
         }
 

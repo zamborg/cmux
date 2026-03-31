@@ -4,6 +4,7 @@ import SwiftUI
 struct NotificationsPage: View {
     @EnvironmentObject var notificationStore: TerminalNotificationStore
     @EnvironmentObject var tabManager: TabManager
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var selection: SidebarSelection
     @FocusState private var focusedNotificationId: UUID?
     @AppStorage(KeyboardShortcutSettings.Action.jumpToUnread.defaultsKey) private var jumpToUnreadShortcutData = Data()
@@ -11,7 +12,9 @@ struct NotificationsPage: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            Rectangle()
+                .fill(cmuxChromeBorderColor(for: colorScheme))
+                .frame(height: 1)
 
             if notificationStore.notifications.isEmpty {
                 emptyState
@@ -46,7 +49,7 @@ struct NotificationsPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(cmuxChromeSurfaceColor(for: colorScheme))
         .onAppear(perform: setInitialFocus)
         .onChange(of: notificationStore.notifications.first?.id) { _ in
             setInitialFocus()
@@ -68,11 +71,29 @@ struct NotificationsPage: View {
 
     private var header: some View {
         HStack {
-            Text(String(localized: "notifications.title", defaultValue: "Notifications"))
-                .font(.title2)
-                .fontWeight(.semibold)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(String(localized: "notifications.title", defaultValue: "Notifications"))
+                    .font(.system(size: 18, weight: .semibold))
+                Text(String(localized: "notifications.empty.description", defaultValue: "Desktop notifications will appear here for quick review."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(cmuxChromeSecondaryForegroundColor(for: colorScheme))
+                    .lineLimit(1)
+            }
 
             Spacer()
+
+            if !notificationStore.notifications.isEmpty {
+                Text("\(notificationStore.notifications.count)")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(cmuxChromeSecondaryForegroundColor(for: colorScheme))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(cmuxChromeHoverFillColor(for: colorScheme))
+                    )
+            }
 
             if !notificationStore.notifications.isEmpty {
                 jumpToUnreadButton
@@ -85,18 +106,19 @@ struct NotificationsPage: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        .background(cmuxChromeElevatedColor(for: colorScheme))
     }
 
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: "bell.slash")
                 .font(.system(size: 32))
-                .foregroundColor(.secondary)
+                .foregroundStyle(cmuxChromeSecondaryForegroundColor(for: colorScheme))
             Text(String(localized: "notifications.empty.title", defaultValue: "No notifications yet"))
                 .font(.headline)
             Text(String(localized: "notifications.empty.description", defaultValue: "Desktop notifications will appear here for quick review."))
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundStyle(cmuxChromeSecondaryForegroundColor(for: colorScheme))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -187,6 +209,7 @@ private struct NotificationRow: View {
     let onOpen: () -> Void
     let onClear: () -> Void
     let focusedNotificationId: FocusState<UUID?>.Binding
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -205,24 +228,24 @@ private struct NotificationRow: View {
                         HStack {
                             Text(notification.title)
                                 .font(.headline)
-                                .foregroundColor(.primary)
+                                .foregroundStyle(cmuxChromePrimaryForegroundColor(for: colorScheme))
                             Spacer()
                             Text(notification.createdAt.formatted(date: .omitted, time: .shortened))
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(cmuxChromeSecondaryForegroundColor(for: colorScheme))
                         }
 
                         if !notification.body.isEmpty {
                             Text(notification.body)
                                 .font(.subheadline)
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(cmuxChromeSecondaryForegroundColor(for: colorScheme))
                                 .lineLimit(3)
                         }
 
                         if let tabTitle {
                             Text(tabTitle)
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(cmuxChromeSecondaryForegroundColor(for: colorScheme))
                         }
                     }
 
@@ -240,15 +263,28 @@ private struct NotificationRow: View {
 
             Button(action: onClear) {
                 Image(systemName: "xmark.circle.fill")
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(cmuxChromeSecondaryForegroundColor(for: colorScheme))
             }
             .buttonStyle(.plain)
         }
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 10)
-                .fill(Color(nsColor: .controlBackgroundColor))
+                .fill(
+                    focusedNotificationId.wrappedValue == notification.id
+                        ? cmuxChromeAccentFillColor(for: colorScheme, emphasis: 1.1)
+                        : cmuxChromeElevatedColor(for: colorScheme)
+                )
         )
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(
+                    focusedNotificationId.wrappedValue == notification.id
+                        ? cmuxChromeAccentStrokeColor(for: colorScheme, emphasis: 1.2)
+                        : cmuxChromeBorderColor(for: colorScheme, emphasis: 0.8),
+                    lineWidth: 1
+                )
+        }
     }
 }
 

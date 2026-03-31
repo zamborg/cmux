@@ -1072,25 +1072,33 @@ class TabManager: ObservableObject {
         selectedWorkspace?.focusedTerminalPanel
     }
 
+    private var terminalPanelsInSelectedWorkspace: [TerminalPanel] {
+        guard let workspace = selectedWorkspace else { return [] }
+        return workspace.panels.values.compactMap { $0 as? TerminalPanel }
+    }
+
+    private var activeTerminalSearchPanel: TerminalPanel? {
+        if let panel = selectedTerminalPanel, panel.searchState != nil {
+            return panel
+        }
+
+        return terminalPanelsInSelectedWorkspace.first { $0.searchState != nil }
+    }
+
+    private var preferredTerminalSearchPanel: TerminalPanel? {
+        activeTerminalSearchPanel ?? selectedTerminalPanel ?? terminalPanelsInSelectedWorkspace.first
+    }
+
     var isFindVisible: Bool {
-        selectedTerminalPanel?.searchState != nil || focusedBrowserPanel?.searchState != nil
+        activeTerminalSearchPanel != nil || focusedBrowserPanel?.searchState != nil
     }
 
     var canUseSelectionForFind: Bool {
-        selectedTerminalPanel?.hasSelection() == true
+        preferredTerminalSearchPanel?.hasSelection() == true
     }
 
     func startSearch() {
-        if let panel = selectedTerminalPanel {
-            if panel.searchState == nil {
-                panel.searchState = TerminalSurface.SearchState()
-            }
-            NSLog("Find: startSearch workspace=%@ panel=%@", panel.workspaceId.uuidString, panel.id.uuidString)
-            NotificationCenter.default.post(name: .ghosttySearchFocus, object: panel.surface)
-            _ = panel.performBindingAction("start_search")
-            return
-        }
-        if let panel = selectedTerminalPanel {
+        if let panel = preferredTerminalSearchPanel {
             let hadExistingSearch = panel.searchState != nil
             let handled = startOrFocusTerminalSearch(panel.surface)
             NSLog("Find: startSearch workspace=%@ panel=%@", panel.workspaceId.uuidString, panel.id.uuidString)
@@ -1109,7 +1117,7 @@ class TabManager: ObservableObject {
     }
 
     func searchSelection() {
-        guard let panel = selectedTerminalPanel else { return }
+        guard let panel = preferredTerminalSearchPanel else { return }
         if panel.searchState == nil {
             panel.searchState = TerminalSurface.SearchState()
         }
@@ -1119,7 +1127,7 @@ class TabManager: ObservableObject {
     }
 
     func findNext() {
-        if let panel = selectedTerminalPanel {
+        if let panel = activeTerminalSearchPanel ?? preferredTerminalSearchPanel {
             _ = panel.performBindingAction("search:next")
             return
         }
@@ -1128,7 +1136,7 @@ class TabManager: ObservableObject {
     }
 
     func findPrevious() {
-        if let panel = selectedTerminalPanel {
+        if let panel = activeTerminalSearchPanel ?? preferredTerminalSearchPanel {
             _ = panel.performBindingAction("search:previous")
             return
         }
@@ -1143,8 +1151,17 @@ class TabManager: ObservableObject {
     }
 
     func hideFind() {
-        if let panel = selectedTerminalPanel {
+        if let panel = activeTerminalSearchPanel {
             panel.searchState = nil
+            return
+        }
+
+        var clearedTerminalSearch = false
+        for panel in terminalPanelsInSelectedWorkspace where panel.searchState != nil {
+            panel.searchState = nil
+            clearedTerminalSearch = true
+        }
+        if clearedTerminalSearch {
             return
         }
 

@@ -33255,6 +33255,57 @@
         }
       }
     },
+    "dialog.renameSession.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a custom name for this session."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このセッションのカスタム名を入力してください。"
+          }
+        }
+      }
+    },
+    "dialog.renameSession.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session name"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セッション名"
+          }
+        }
+      }
+    },
+    "dialog.renameSession.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Session"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セッションの名称変更"
+          }
+        }
+      }
+    },
     "dialog.renameWorkspace.message": {
       "extractionState": "manual",
       "localizations": {

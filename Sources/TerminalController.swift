@@ -12042,8 +12042,18 @@ class TerminalController {
         var newTabId: UUID?
         let focus = socketCommandAllowsInAppFocusMutations()
         DispatchQueue.main.sync {
-            let workspace = tabManager.addTab(select: focus, eagerLoadTerminal: !focus)
-            newTabId = workspace.id
+            if let workspaceId = AppDelegate.shared?.addWorkspaceInPreferredMainWindow(
+                select: focus,
+                eagerLoadTerminal: !focus,
+                shouldBringToFront: false,
+                event: nil,
+                debugSource: "socket.newWorkspace"
+            ) {
+                newTabId = workspaceId
+            } else {
+                let workspace = tabManager.addTab(select: focus, eagerLoadTerminal: !focus)
+                newTabId = workspace.id
+            }
         }
         return "OK \(newTabId?.uuidString ?? "unknown")"
     }

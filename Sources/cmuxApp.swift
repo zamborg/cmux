@@ -215,7 +215,12 @@ struct cmuxApp: App {
 
         // UI tests depend on AppDelegate wiring happening even if SwiftUI view appearance
         // callbacks (e.g. `.onAppear`) are delayed or skipped.
-        appDelegate.configure(tabManager: tabManager, notificationStore: notificationStore, sidebarState: sidebarState)
+        appDelegate.configure(
+            tabManager: tabManager,
+            sessionManager: sessionManager,
+            notificationStore: notificationStore,
+            sidebarState: sidebarState
+        )
     }
 
     private static func terminateForMissingLaunchTag() -> Never {
@@ -350,7 +355,12 @@ struct cmuxApp: App {
                     // Start the Unix socket controller for programmatic access
                     updateSocketController()
                     sessionManager.configure(tabManager: tabManager)
-                    appDelegate.configure(tabManager: tabManager, notificationStore: notificationStore, sidebarState: sidebarState)
+                    appDelegate.configure(
+                        tabManager: tabManager,
+                        sessionManager: sessionManager,
+                        notificationStore: notificationStore,
+                        sidebarState: sidebarState
+                    )
                     cmuxConfigStore.wireDirectoryTracking(tabManager: tabManager)
                     cmuxConfigStore.loadAll()
                     applyAppearance()
@@ -575,7 +585,9 @@ struct cmuxApp: App {
             // New tab commands
             CommandGroup(replacing: .newItem) {
                 splitCommandButton(title: String(localized: "menu.file.newWindow", defaultValue: "New Window"), shortcut: newWindowMenuShortcut) {
-                    appDelegate.openNewMainWindow(nil)
+                    if appDelegate.addSessionInPreferredMainWindow(debugSource: "menu.newWindow") == nil {
+                        appDelegate.openNewMainWindow(nil)
+                    }
                 }
 
                 splitCommandButton(title: String(localized: "menu.file.newWorkspace", defaultValue: "New Workspace"), shortcut: newWorkspaceMenuShortcut) {

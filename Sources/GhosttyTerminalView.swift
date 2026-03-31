@@ -70,6 +70,36 @@ private func cmuxScalarHex(_ value: String?) -> String {
 }
 #endif
 
+private func cmuxStringFromCString(_ value: UnsafePointer<CChar>?, context: String? = nil) -> String? {
+    guard let value else { return nil }
+
+    // Bad Ghostty action payloads have shown up as low bogus pointers such as 0xffff0000.
+    // Drop them instead of walking unmapped memory via String(cString:).
+    let address = UInt(bitPattern: value)
+    guard address >= 0x1_0000_0000 else {
+#if DEBUG
+        if let context {
+            dlog("cstr.invalid context=\(context) addr=0x\(String(address, radix: 16))")
+        } else {
+            dlog("cstr.invalid addr=0x\(String(address, radix: 16))")
+        }
+#endif
+        return nil
+    }
+
+    let decoded = String(validatingUTF8: value)
+#if DEBUG
+    if decoded == nil {
+        if let context {
+            dlog("cstr.invalidUtf8 context=\(context) addr=0x\(String(address, radix: 16))")
+        } else {
+            dlog("cstr.invalidUtf8 addr=0x\(String(address, radix: 16))")
+        }
+    }
+#endif
+    return decoded
+}
+
 enum GhosttyPasteboardHelper {
     private static let selectionPasteboard = NSPasteboard(
         name: NSPasteboard.Name("com.mitchellh.ghostty.selection")
@@ -2193,10 +2223,14 @@ class GhosttyApp {
             }
 
             if action.tag == GHOSTTY_ACTION_DESKTOP_NOTIFICATION {
-                let actionTitle = action.action.desktop_notification.title
-                    .flatMap { String(cString: $0) } ?? ""
-                let actionBody = action.action.desktop_notification.body
-                    .flatMap { String(cString: $0) } ?? ""
+                let actionTitle = cmuxStringFromCString(
+                    action.action.desktop_notification.title,
+                    context: "action.desktop_notification.title.app"
+                ) ?? ""
+                let actionBody = cmuxStringFromCString(
+                    action.action.desktop_notification.body,
+                    context: "action.desktop_notification.body.app"
+                ) ?? ""
                 return performOnMain {
                     guard let tabManager = AppDelegate.shared?.tabManager,
                           let tabId = tabManager.selectedTabId else {
@@ -2417,8 +2451,23 @@ class GhosttyApp {
             return true
         case GHOSTTY_ACTION_START_SEARCH:
             guard let terminalSurface = surfaceView.terminalSurface else { return true }
-            let needle = action.action.start_search.needle.flatMap { String(cString: $0) }
+            let needle = cmuxStringFromCString(
+                action.action.start_search.needle,
+                context: "action.start_search.needle"
+            )
             DispatchQueue.main.async {
+                let hasExplicitRequest = terminalSurface.consumeExplicitSearchRequest()
+                let hasExistingSearchState = terminalSurface.searchState != nil
+                let hasNeedle = needle?.isEmpty == false
+                guard hasExplicitRequest || hasExistingSearchState || hasNeedle else {
+#if DEBUG
+                    dlog(
+                        "find.startSearch.ignored surface=\(terminalSurface.id.uuidString.prefix(5)) " +
+                        "explicit=0 existing=0 needle=0"
+                    )
+#endif
+                    return
+                }
                 if let searchState = terminalSurface.searchState {
                     if let needle, !needle.isEmpty {
                         searchState.needle = needle
@@ -2452,8 +2501,10 @@ class GhosttyApp {
             }
             return true
         case GHOSTTY_ACTION_SET_TITLE:
-            let title = action.action.set_title.title
-                .flatMap { String(cString: $0) } ?? ""
+            let title = cmuxStringFromCString(
+                action.action.set_title.title,
+                context: "action.set_title.title"
+            ) ?? ""
             if let tabId = surfaceView.tabId,
                let surfaceId = surfaceView.terminalSurface?.id {
                 DispatchQueue.main.async {
@@ -2472,7 +2523,10 @@ class GhosttyApp {
         case GHOSTTY_ACTION_PWD:
             guard let tabId = surfaceView.tabId,
                   let surfaceId = surfaceView.terminalSurface?.id else { return true }
-            let pwd = action.action.pwd.pwd.flatMap { String(cString: $0) } ?? ""
+            let pwd = cmuxStringFromCString(
+                action.action.pwd.pwd,
+                context: "action.pwd.pwd"
+            ) ?? ""
             DispatchQueue.main.async {
                 AppDelegate.shared?.tabManager?.updateSurfaceDirectory(
                     tabId: tabId,
@@ -2484,10 +2538,14 @@ class GhosttyApp {
         case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
             guard let tabId = surfaceView.tabId else { return true }
             let surfaceId = surfaceView.terminalSurface?.id
-            let actionTitle = action.action.desktop_notification.title
-                .flatMap { String(cString: $0) } ?? ""
-            let actionBody = action.action.desktop_notification.body
-                .flatMap { String(cString: $0) } ?? ""
+            let actionTitle = cmuxStringFromCString(
+                action.action.desktop_notification.title,
+                context: "action.desktop_notification.title.surface"
+            ) ?? ""
+            let actionBody = cmuxStringFromCString(
+                action.action.desktop_notification.body,
+                context: "action.desktop_notification.body.surface"
+            ) ?? ""
             performOnMain {
                 // Suppress OSC notifications for workspaces with active Claude hook sessions.
                 let owningManager = AppDelegate.shared?.tabManagerFor(tabId: tabId) ?? AppDelegate.shared?.tabManager
@@ -2923,6 +2981,7 @@ final class TerminalSurface: Identifiable, ObservableObject {
     private var portalLifecycleState: PortalLifecycleState = .live
     private var portalLifecycleGeneration: UInt64 = 1
     private var activePortalHostLease: PortalHostLease?
+    private var pendingExplicitSearchRequestGeneration: UInt64 = 0
     @Published var searchState: SearchState? = nil {
 	        didSet {
 	            if let searchState {
@@ -4078,10 +4137,29 @@ final class TerminalSurface: Identifiable, ObservableObject {
     }
 
     func performBindingAction(_ action: String) -> Bool {
+        if action == "start_search" {
+            noteExplicitSearchRequest()
+        }
         guard let surface = surface else { return false }
         return action.withCString { cString in
             ghostty_surface_binding_action(surface, cString, UInt(strlen(cString)))
         }
+    }
+
+    func noteExplicitSearchRequest() {
+        pendingExplicitSearchRequestGeneration &+= 1
+        let generation = pendingExplicitSearchRequestGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self,
+                  self.pendingExplicitSearchRequestGeneration == generation else { return }
+            self.pendingExplicitSearchRequestGeneration = 0
+        }
+    }
+
+    func consumeExplicitSearchRequest() -> Bool {
+        guard pendingExplicitSearchRequestGeneration != 0 else { return false }
+        pendingExplicitSearchRequestGeneration = 0
+        return true
     }
 
     @discardableResult
@@ -4863,6 +4941,9 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     }
 
     func performBindingAction(_ action: String) -> Bool {
+        if action == "start_search" {
+            terminalSurface?.noteExplicitSearchRequest()
+        }
         guard let surface = surface else { return false }
         return action.withCString { cString in
             ghostty_surface_binding_action(surface, cString, UInt(strlen(cString)))

@@ -221,6 +221,7 @@ struct TitlebarControlButton<Content: View>: View {
     let config: TitlebarControlsStyleConfig
     let action: () -> Void
     @ViewBuilder let content: () -> Content
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovering = false
 
     var body: some View {
@@ -245,7 +246,7 @@ struct TitlebarControlButton<Content: View>: View {
     private var hoverBackground: some View {
         if config.hoverBackground && isHovering {
             RoundedRectangle(cornerRadius: config.buttonCornerRadius, style: .continuous)
-                .fill(Color.primary.opacity(0.08))
+                .fill(cmuxChromeHoverFillColor(for: colorScheme))
         }
     }
 }
@@ -257,6 +258,7 @@ struct TitlebarControlsView: View {
     let onToggleNotifications: () -> Void
     let onNewTab: () -> Void
     let visibilityMode: TitlebarControlsVisibilityMode
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("titlebarControlsStyle") private var styleRawValue = TitlebarControlsStyle.classic.rawValue
     @AppStorage(ShortcutHintDebugSettings.titlebarHintXKey) private var titlebarShortcutHintXOffset = ShortcutHintDebugSettings.defaultTitlebarHintX
     @AppStorage(ShortcutHintDebugSettings.titlebarHintYKey) private var titlebarShortcutHintYOffset = ShortcutHintDebugSettings.defaultTitlebarHintY
@@ -410,17 +412,19 @@ struct TitlebarControlsView: View {
         }
 
         let paddedContent = content.padding(config.groupPadding)
+        let shouldRenderGroupChrome = config.groupBackground || visibilityMode == .alwaysVisible
 
-        if config.groupBackground {
+        if shouldRenderGroupChrome {
             paddedContent
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(nsColor: .controlBackgroundColor))
+                        .fill(cmuxChromeElevatedColor(for: colorScheme))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+                        .stroke(cmuxChromeBorderColor(for: colorScheme), lineWidth: 1)
                 )
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.08), radius: 8, x: 0, y: 3)
                 .overlay(alignment: .topLeading) {
                     titlebarShortcutHintOverlay(items: hintLayoutItems, config: config)
                 }
@@ -539,8 +543,12 @@ struct TitlebarControlsView: View {
             icon
                 .background(
                     RoundedRectangle(cornerRadius: config.buttonCornerRadius)
-                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.7))
+                        .fill(cmuxChromeSurfaceColor(for: colorScheme))
                 )
+                .overlay {
+                    RoundedRectangle(cornerRadius: config.buttonCornerRadius)
+                        .strokeBorder(cmuxChromeBorderColor(for: colorScheme, emphasis: 0.7), lineWidth: 1)
+                }
         } else {
             icon
         }
@@ -565,7 +573,11 @@ struct HiddenTitlebarSidebarControlsView: View {
                     anchorView: viewModel.notificationsAnchorView
                 )
             },
-            onNewTab: { _ = AppDelegate.shared?.tabManager?.addTab() },
+            onNewTab: {
+                if AppDelegate.shared?.addWorkspaceInPreferredMainWindow(debugSource: "hiddenTitlebar.newWorkspace") == nil {
+                    _ = AppDelegate.shared?.tabManager?.addTab()
+                }
+            },
             visibilityMode: .onHover
         )
         .frame(width: hostWidth, height: hostHeight, alignment: .leading)
@@ -789,7 +801,11 @@ final class TitlebarControlsAccessoryViewController: NSTitlebarAccessoryViewCont
         self.notificationStore = notificationStore
         let toggleSidebar = { _ = AppDelegate.shared?.sidebarState?.toggle() }
         let toggleNotifications: () -> Void = { _ = AppDelegate.shared?.toggleNotificationsPopover(animated: true) }
-        let newTab = { _ = AppDelegate.shared?.tabManager?.addTab() }
+        let newTab = {
+            if AppDelegate.shared?.addWorkspaceInPreferredMainWindow(debugSource: "titlebar.newWorkspace") == nil {
+                _ = AppDelegate.shared?.tabManager?.addTab()
+            }
+        }
 
         hostingView = NonDraggableHostingView(
             rootView: TitlebarControlsView(
